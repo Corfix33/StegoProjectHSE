@@ -12,7 +12,11 @@ TAB_EXTRACT = "Извлечь"
 TAB_ANALYZE = "Анализ"
 TAB_BATCH = "Пакетная проверка"
 ERROR_COLOR = "#ff6b6b"
-IMAGE_TYPES = [("Изображения", ".png .bmp .jpg .jpeg")]
+IMAGE_TYPES = [("Изображения", "*.png *.bmp *.jpg *.jpeg")]
+ALL_TYPES = [("Все файлы", "*.*")]
+DEFAULT_THRESHOLD = 0.1
+THRESHOLD_ERROR = "Порог должен быть числом от 0 до 1"
+CHART_BG = "#2b2b2b"
 
 
 def run_analysis(path_str):
@@ -92,6 +96,75 @@ def run_extract(stego_str, output_str, password):
     return f"Извлечено {helpers.format_size(len(data))}: {output_str}"
 
 
+def parse_threshold(text):
+    """Переводит текст порога в число.
+
+    Args:
+        text (str): Введённый порог. Пустая строка означает порог по умолчанию.
+
+    Returns:
+        float: Порог от 0 до 1.
+
+    Raises:
+        ValueError: Если это не число или оно вне диапазона от 0 до 1.
+    """
+    text = text.strip().replace(",", ".")
+    if not text:
+        return DEFAULT_THRESHOLD
+    try:
+        value = float(text)
+    except ValueError as err:
+        raise ValueError(THRESHOLD_ERROR) from err
+    if not 0 <= value <= 1:
+        raise ValueError(THRESHOLD_ERROR)
+    return value
+
+
+def format_batch_summary(summary):
+    """Собирает текст итогов пакетной проверки.
+
+    Args:
+        summary (dict): Результат helpers.aggregate_batch_results.
+
+    Returns:
+        str: Многострочный текст для показа пользователю.
+    """
+    text = (f"Проверено файлов: {summary['total']}\n"
+            f"Подозрительных: {summary['suspicious']}\n"
+            f"Среднее заполнение: "
+            f"{helpers.format_percent(summary['average_fill'])}")
+    if summary["suspicious_names"]:
+        text += "\nПодозрительные: " + ", ".join(summary["suspicious_names"])
+    return text
+
+
+def run_batch(folder_str, threshold_str=""):
+    """Анализирует все изображения в папке.
+
+    Args:
+        folder_str (str): Путь к папке с изображениями.
+        threshold_str (str): Порог заполнения (пусто = по умолчанию).
+
+    Returns:
+        tuple: (results, summary, threshold), где results это список
+            словарей {"name", "fill"}, summary это итоги агрегации.
+
+    Raises:
+        NotADirectoryError: Если папка не найдена.
+        ValueError: Если в папке нет изображений или порог неверный.
+        CliError: Если модуль анализа ещё не реализован.
+    """
+    images = helpers.collect_images(folder_str)
+    if not images:
+        raise ValueError("В папке нет изображений")
+    threshold = parse_threshold(threshold_str)
+    rs_analysis = load_function("analyzer", "rs_analysis")
+    results = [{"name": p.name, "fill": rs_analysis(str(p))}
+               for p in images]
+    summary = helpers.aggregate_batch_results(results, threshold)
+    return results, summary, threshold
+
+
 class StegoApp(ctk.CTk):
     """Главное окно приложения с вкладками."""
 
@@ -99,7 +172,7 @@ class StegoApp(ctk.CTk):
         """Создаёт окно и все вкладки."""
         super().__init__()
         self.title("StegoVault")
-        self.geometry("900x600")
+        self.geometry("900x700")
 
         self.tabs = ctk.CTkTabview(self)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=10)
@@ -107,17 +180,18 @@ class StegoApp(ctk.CTk):
         self.build_hide_tab(self.tabs.add(TAB_HIDE))
         self.build_extract_tab(self.tabs.add(TAB_EXTRACT))
         self.build_analyze_tab(self.tabs.add(TAB_ANALYZE))
-        ctk.CTkLabel(self.tabs.add(TAB_BATCH),
-                     text="Скоро будет готово").pack(pady=20)
+        self.build_batch_tab(self.tabs.add(TAB_BATCH))
 
-    def add_path_row(self, parent, placeholder, types=None, save=False):
-        """Добавляет строку: поле пути и кнопку выбора файла.
+    def add_path_row(self, parent, placeholder, types, save=False,
+                     folder=False):
+        """Добавляет строку: поле пути и кнопку выбора файла или папки.
 
         Args:
             parent (ctk.CTkFrame): Вкладка, куда добавляется строка.
             placeholder (str): Подсказка в пустом поле.
-            types (list | None): Типы файлов для диалога; None, если любые.
+            types (list): Типы файлов для диалога выбора.
             save (bool): True для диалога сохранения, False для открытия.
+            folder (bool): True для выбора папки вместо файла.
 
         Returns:
             ctk.CTkEntry: Поле, из которого потом читается путь.
@@ -128,11 +202,12 @@ class StegoApp(ctk.CTk):
         entry.pack(side="left", fill="x", expand=True, padx=5)
 
         def choose():
-            options = {"filetypes": types} if types else {}
-            if save:
-                path = filedialog.asksaveasfilename(**options)
+            if folder:
+                path = filedialog.askdirectory()
+            elif save:
+                path = filedialog.asksaveasfilename(filetypes=types)
             else:
-                path = filedialog.askopenfilename(**options)
+                path = filedialog.askopenfilename(filetypes=types)
             if path:
                 entry.delete(0, "end")
                 entry.insert(0, path)
@@ -150,20 +225,20 @@ class StegoApp(ctk.CTk):
         Returns:
             ctk.CTkEntry: Поле пароля.
         """
-        entry = ctk.CTkEntry(parent, placeholder_text="Пароль", show="●")
+        entry = ctk.CTkEntry(parent, placeholder_text="Пароль", show="*")
         entry.pack(fill="x", padx=15, pady=6)
         return entry
 
-    def run_and_show(self, label, action):
+    def run_and_show(self, label, action, *args):
         """Выполняет действие и показывает результат или ошибку.
 
         Args:
             label (ctk.CTkLabel): Метка, где показывается сообщение.
-            action (callable): Функция без аргументов, возвращающая текст.
+            action (callable): Функция, которую нужно выполнить.
+            *args: Аргументы для этой функции.
         """
         try:
-            text = action()
-            label.configure(text=text, text_color="white")
+            label.configure(text=action(*args), text_color="white")
         except (CliError, ValueError, OSError) as err:
             label.configure(text=f"Ошибка: {err}", text_color=ERROR_COLOR)
 
@@ -174,17 +249,16 @@ class StegoApp(ctk.CTk):
             tab (ctk.CTkFrame): Вкладка, в которую добавляются элементы.
         """
         cover = self.add_path_row(tab, "Изображение-контейнер", IMAGE_TYPES)
-        secret = self.add_path_row(tab, "Файл для скрытия")
+        secret = self.add_path_row(tab, "Файл для скрытия", ALL_TYPES)
         output = self.add_path_row(
             tab, "Куда сохранить результат (png)", IMAGE_TYPES, save=True)
         password = self.add_password_row(tab)
         result = ctk.CTkLabel(tab, text="", wraplength=700)
-
-        def on_click():
-            self.run_and_show(result, lambda: run_hide(
-                cover.get(), secret.get(), output.get(), password.get()))
-
-        ctk.CTkButton(tab, text="Скрыть", command=on_click).pack(pady=10)
+        ctk.CTkButton(
+            tab, text="Скрыть",
+            command=lambda: self.run_and_show(
+                result, run_hide, cover.get(), secret.get(),
+                output.get(), password.get())).pack(pady=10)
         result.pack(pady=10)
 
     def build_extract_tab(self, tab):
@@ -193,18 +267,17 @@ class StegoApp(ctk.CTk):
         Args:
             tab (ctk.CTkFrame): Вкладка, в которую добавляются элементы.
         """
-        stego = self.add_path_row(
-            tab, "Изображение со скрытыми данными", IMAGE_TYPES)
+        stego = self.add_path_row(tab, "Изображение со скрытыми данными",
+                                  IMAGE_TYPES)
         output = self.add_path_row(
-            tab, "Куда сохранить извлечённый файл", save=True)
+            tab, "Куда сохранить извлечённый файл", ALL_TYPES, save=True)
         password = self.add_password_row(tab)
         result = ctk.CTkLabel(tab, text="", wraplength=700)
-
-        def on_click():
-            self.run_and_show(result, lambda: run_extract(
-                stego.get(), output.get(), password.get()))
-
-        ctk.CTkButton(tab, text="Извлечь", command=on_click).pack(pady=10)
+        ctk.CTkButton(
+            tab, text="Извлечь",
+            command=lambda: self.run_and_show(
+                result, run_extract, stego.get(), output.get(),
+                password.get())).pack(pady=10)
         result.pack(pady=10)
 
     def build_analyze_tab(self, tab):
@@ -215,13 +288,84 @@ class StegoApp(ctk.CTk):
         """
         image = self.add_path_row(tab, "Путь к изображению", IMAGE_TYPES)
         result = ctk.CTkLabel(tab, text="", wraplength=700)
-
-        def on_click():
-            self.run_and_show(result, lambda: run_analysis(image.get()))
-
-        ctk.CTkButton(tab, text="Анализировать",
-                      command=on_click).pack(pady=10)
+        ctk.CTkButton(
+            tab, text="Анализировать",
+            command=lambda: self.run_and_show(
+                result, run_analysis, image.get())).pack(pady=10)
         result.pack(pady=10)
+
+    def build_batch_tab(self, tab):
+        """Строит вкладку пакетной проверки папки с графиком.
+
+        Args:
+            tab (ctk.CTkFrame): Вкладка, в которую добавляются элементы.
+        """
+        folder = self.add_path_row(tab, "Папка с изображениями", None,
+                                   folder=True)
+        threshold = ctk.CTkEntry(
+            tab, placeholder_text="Порог от 0 до 1 (по умолчанию 0.1)")
+        threshold.pack(fill="x", padx=15, pady=6)
+        self.batch_result = ctk.CTkLabel(tab, text="", wraplength=700)
+        self.chart_frame = ctk.CTkFrame(tab)
+        ctk.CTkButton(
+            tab, text="Проверить папку",
+            command=lambda: self.on_batch(
+                folder.get(), threshold.get())).pack(pady=10)
+        self.batch_result.pack(pady=5)
+        self.chart_frame.pack(fill="both", expand=True, padx=10, pady=5)
+
+    def on_batch(self, folder_str, threshold_str):
+        """Запускает пакетную проверку, показывает итоги и график.
+
+        Args:
+            folder_str (str): Путь к папке.
+            threshold_str (str): Текст порога.
+        """
+        self.clear_chart()
+        try:
+            results, summary, threshold = run_batch(
+                folder_str, threshold_str)
+        except (CliError, ValueError, OSError) as err:
+            self.batch_result.configure(
+                text=f"Ошибка: {err}", text_color=ERROR_COLOR)
+            return
+        self.batch_result.configure(
+            text=format_batch_summary(summary), text_color="white")
+        self.draw_chart(results, threshold)
+
+    def clear_chart(self):
+        """Удаляет старый график из рамки."""
+        for widget in self.chart_frame.winfo_children():
+            widget.destroy()
+
+    def draw_chart(self, results, threshold):
+        """Рисует столбчатую диаграмму заполнения по файлам.
+
+        Args:
+            results (list[dict]): Элементы вида {"name", "fill"}.
+            threshold (float): Порог, рисуется горизонтальной линией.
+        """
+        try:
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            from matplotlib.figure import Figure
+        except ImportError:
+            ctk.CTkLabel(self.chart_frame,
+                         text="Для графика установите matplotlib").pack()
+            return
+        figure = Figure(figsize=(7, 3), facecolor=CHART_BG)
+        axes = figure.add_subplot(111, facecolor=CHART_BG)
+        names = [r["name"] for r in results]
+        fills = [r["fill"] * 100 for r in results]
+        colors = ["#ff6b6b" if r["fill"] > threshold else "#4dabf7"
+                  for r in results]
+        axes.bar(names, fills, color=colors)
+        axes.axhline(threshold * 100, color="white", linestyle="--")
+        axes.set_ylabel("Заполнение, %", color="white")
+        axes.tick_params(colors="white", labelrotation=45)
+        figure.tight_layout()
+        canvas = FigureCanvasTkAgg(figure, master=self.chart_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
 
 
 def main():
@@ -233,4 +377,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

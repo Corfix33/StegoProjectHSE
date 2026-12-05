@@ -1,6 +1,3 @@
-import sys
-import types
-
 import pytest
 
 from src import gui
@@ -23,9 +20,9 @@ def make_files(folder):
 def test_run_analysis_ok(tmp_path, monkeypatch):
     img = tmp_path / "a.png"
     img.write_bytes(b"x")
-    fake = types.ModuleType("src.analyzer")
-    fake.rs_analysis = lambda path: 0.25
-    monkeypatch.setitem(sys.modules, "src.analyzer", fake)
+    monkeypatch.setattr(gui, "load_function", fake_loader({
+        "rs_analysis": lambda path: 0.25,
+    }))
     assert gui.run_analysis(str(img)) == "a.png: заполнено 25.0%"
 
 
@@ -93,3 +90,57 @@ def test_run_extract_not_implemented(tmp_path, monkeypatch):
     with pytest.raises(gui.CliError):
         gui.run_extract(str(stego), "out.txt", "12345678")
 
+
+def make_images(folder, names):
+    """Создаёт в папке пустые файлы-изображения с заданными именами."""
+    for name in names:
+        (folder / name).write_bytes(b"x")
+
+
+def test_parse_threshold_values():
+    assert gui.parse_threshold("") == 0.1
+    assert gui.parse_threshold("0,5") == 0.5
+    with pytest.raises(ValueError):
+        gui.parse_threshold("abc")
+    with pytest.raises(ValueError):
+        gui.parse_threshold("2")
+
+
+def test_run_batch_ok(tmp_path, monkeypatch):
+    make_images(tmp_path, ["a.png", "b.png"])
+    monkeypatch.setattr(gui, "load_function", fake_loader({
+        "rs_analysis": lambda path: 0.5 if path.endswith("b.png") else 0.05,
+    }))
+    results, summary, threshold = gui.run_batch(str(tmp_path), "")
+    assert len(results) == 2
+    assert summary["suspicious_names"] == ["b.png"]
+    assert threshold == 0.1
+
+
+def test_run_batch_empty_folder(tmp_path):
+    with pytest.raises(ValueError):
+        gui.run_batch(str(tmp_path))
+
+
+def test_run_batch_missing_folder(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        gui.run_batch(str(tmp_path / "nope"))
+
+
+def test_run_batch_not_implemented(tmp_path, monkeypatch):
+    make_images(tmp_path, ["a.png"])
+
+    def missing(module_name, func_name):
+        raise gui.CliError("не реализована")
+
+    monkeypatch.setattr(gui, "load_function", missing)
+    with pytest.raises(gui.CliError):
+        gui.run_batch(str(tmp_path))
+
+
+def test_format_batch_summary():
+    summary = {"total": 2, "suspicious": 1, "average_fill": 0.275,
+               "suspicious_names": ["b.png"]}
+    text = gui.format_batch_summary(summary)
+    assert "Проверено файлов: 2" in text
+    assert "b.png" in text
