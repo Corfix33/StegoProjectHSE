@@ -208,7 +208,7 @@ def hide_file(cover, secret, output, password):
     secret = validate_file(secret)
     output = validate_output(output)
     password = validate_password(password)
-    encrypt = load_function("crypto", "encrypt_data")
+    encrypt = load_function("crypto", "encrypt")
     hide = load_function("stego_codec", "hide")
     hide(str(cover), encrypt(secret.read_bytes(), password), output)
     return f"Готово: {output}"
@@ -234,7 +234,7 @@ def extract_file(stego, output, password):
     output = validate_output(output)
     password = validate_password(password)
     extract = load_function("stego_codec", "extract")
-    decrypt = load_function("crypto", "decrypt_data")
+    decrypt = load_function("crypto", "decrypt")
     data = decrypt(extract(str(stego)), password)
     Path(output).write_bytes(data)
     return f"Извлечено {len(data)} байт: {output}"

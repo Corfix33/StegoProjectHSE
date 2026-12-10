@@ -66,10 +66,10 @@ def test_main_hide_and_extract(tmp_path, monkeypatch, capsys):
     secret = tmp_path / "s.txt"
     secret.write_text("data")
     out = tmp_path / "result.txt"
-    funcs = {"encrypt_data": lambda data, password: data,
+    funcs = {"encrypt": lambda data, password: data,
              "hide": lambda cover_path, blob, out_path: None,
              "extract": lambda path: b"abc",
-             "decrypt_data": lambda blob, password: blob}
+             "decrypt": lambda blob, password: blob}
     monkeypatch.setattr(h, "load_function", lambda m, f: funcs[f])
     assert main.main(["hide", cover, str(secret), "-o", "o.png",
                       "-p", "12345678"]) == 0

@@ -113,7 +113,7 @@ def test_format_summary_bad_average():
 def test_hide_file_ok(tmp_path, monkeypatch):
     make_files(tmp_path, "c.png", "s.txt")
     monkeypatch.setattr(h, "load_function", fake_loader({
-        "encrypt_data": lambda data, password: data,
+        "encrypt": lambda data, password: data,
         "hide": lambda cover, blob, out: None}))
     args = (str(tmp_path / "c.png"), str(tmp_path / "s.txt"), "o.png")
     assert h.hide_file(*args, "12345678") == "Готово: o.png"
@@ -134,7 +134,7 @@ def test_extract_file_ok(tmp_path, monkeypatch):
     out = tmp_path / "result.txt"
     monkeypatch.setattr(h, "load_function", fake_loader({
         "extract": lambda path: b"abc",
-        "decrypt_data": lambda blob, password: blob}))
+        "decrypt": lambda blob, password: blob}))
     result = h.extract_file(str(tmp_path / "s.png"), str(out), "12345678")
     assert out.read_bytes() == b"abc"
     assert "3 байт" in result
