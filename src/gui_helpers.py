@@ -1,29 +1,58 @@
-"""Вспомогательные функции: проверка, форматирование и агрегация."""
+"""Общая логика CLI и GUI: проверки, форматирование и операции над файлами."""
+import importlib
 from pathlib import Path
 
 IMAGE_EXTENSIONS = {".png", ".bmp", ".jpg", ".jpeg"}
 MIN_PASSWORD_LENGTH = 8
+DEFAULT_THRESHOLD = 0.1
+THRESHOLD_ERROR = "Порог должен быть числом от 0 до 1"
 
 
-def validate_image_path(path_str):
-    """Проверяет путь к изображению.
+class CliError(Exception):
+    """Нужная функция другого модуля проекта ещё не реализована."""
+
+
+ERRORS = (CliError, ValueError, OSError)
+
+
+def load_function(module_name, func_name):
+    """Находит функцию в модуле пакета src.
 
     Args:
-        path_str (str): Путь к файлу, введённый пользователем.
+        module_name (str): Имя модуля внутри пакета src.
+        func_name (str): Имя функции в этом модуле.
+
+    Returns:
+        callable: Найденная функция.
+
+    Raises:
+        CliError: Если модуль или функция ещё не реализованы.
+    """
+    try:
+        module = importlib.import_module(f"src.{module_name}")
+        return getattr(module, func_name)
+    except (ImportError, AttributeError) as err:
+        raise CliError(f"{module_name}.{func_name} не реализована") from err
+
+
+def validate_file(path_str, extensions=None):
+    """Проверяет, что путь указывает на существующий файл.
+
+    Args:
+        path_str (str): Путь, введённый пользователем.
+        extensions (set[str] | None): Допустимые расширения или None.
 
     Returns:
         pathlib.Path: Проверенный путь.
 
     Raises:
-        ValueError: Если путь пустой или формат не поддерживается.
-        FileNotFoundError: Если файл не существует.
+        FileNotFoundError: Если файла нет.
+        ValueError: Если расширение не входит в extensions.
     """
-    if not path_str or not path_str.strip():
-        raise ValueError("Путь к файлу не указан")
-    path = Path(path_str.strip().strip('"'))
+    path = Path(path_str.strip())
     if not path.is_file():
         raise FileNotFoundError(f"Файл не найден: {path.as_posix()}")
-    if path.suffix.lower() not in IMAGE_EXTENSIONS:
+    if extensions and path.suffix.lower() not in extensions:
         raise ValueError(f"Неподдерживаемый формат: {path.suffix}")
     return path
 
@@ -41,31 +70,25 @@ def validate_password(password):
         ValueError: Если пароль короче MIN_PASSWORD_LENGTH.
     """
     if len(password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(
-            f"Пароль должен быть не короче {MIN_PASSWORD_LENGTH} символов")
+        raise ValueError(f"Пароль короче {MIN_PASSWORD_LENGTH} символов")
     return password
 
 
-def format_size(num_bytes):
-    """Переводит размер в байтах в читаемую строку.
+def validate_output(path_str):
+    """Проверяет, что путь для результата не пустой.
 
     Args:
-        num_bytes (int): Размер в байтах.
+        path_str (str): Путь, введённый пользователем.
 
     Returns:
-        str: Например, "2.0 КБ".
+        str: Путь без пробелов по краям.
 
     Raises:
-        ValueError: Если размер отрицательный.
+        ValueError: Если путь пустой.
     """
-    if num_bytes < 0:
-        raise ValueError("Размер не может быть отрицательным")
-    size = float(num_bytes)
-    for unit in ("Б", "КБ", "МБ"):
-        if size < 1024:
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} ГБ"
+    if not path_str.strip():
+        raise ValueError("Путь для результата не указан")
+    return path_str.strip()
 
 
 def format_percent(ratio):
@@ -85,8 +108,30 @@ def format_percent(ratio):
     return f"{ratio * 100:.1f}%"
 
 
+def parse_threshold(text):
+    """Переводит текст порога в число.
+
+    Args:
+        text (str): Порог; пустая строка означает DEFAULT_THRESHOLD.
+
+    Returns:
+        float: Порог от 0 до 1.
+
+    Raises:
+        ValueError: Если это не число или оно вне диапазона от 0 до 1.
+    """
+    text = text.strip().replace(",", ".")
+    try:
+        value = float(text) if text else DEFAULT_THRESHOLD
+    except ValueError as err:
+        raise ValueError(THRESHOLD_ERROR) from err
+    if not 0 <= value <= 1:
+        raise ValueError(THRESHOLD_ERROR)
+    return value
+
+
 def collect_images(folder_str):
-    """Собирает изображения из папки для пакетной обработки.
+    """Собирает изображения из папки.
 
     Args:
         folder_str (str): Путь к папке.
@@ -95,35 +140,147 @@ def collect_images(folder_str):
         list[pathlib.Path]: Отсортированный список изображений.
 
     Raises:
-        NotADirectoryError: Если папка не существует.
+        NotADirectoryError: Если папки не существует.
     """
-    folder = Path(folder_str.strip().strip('"'))
+    folder = Path(folder_str.strip())
     if not folder.is_dir():
         raise NotADirectoryError(f"Папка не найдена: {folder.as_posix()}")
     return sorted(p for p in folder.iterdir()
                   if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
 
 
-def aggregate_batch_results(results, threshold=0.1):
-    """Агрегирует результаты пакетной проверки.
+def aggregate_batch_results(results, threshold=DEFAULT_THRESHOLD):
+    """Подводит итоги пакетной проверки.
 
     Args:
         results (list[dict]): Элементы вида {"name": str, "fill": float}.
-        threshold (float): Порог заполнения, выше которого файл подозрителен.
+        threshold (float): Порог, выше которого файл подозрителен.
 
     Returns:
-        dict: Ключи total, suspicious, average_fill, suspicious_names.
+        dict: Ключи total, suspicious, average_fill, suspicious_names,
+            threshold.
 
     Raises:
         ValueError: Если список результатов пуст.
     """
     if not results:
-        raise ValueError("Нет результатов для агрегации")
-    suspicious = [r["name"] for r in results if r["fill"] > threshold]
-    average = sum(r["fill"] for r in results) / len(results)
-    return {
-        "total": len(results),
-        "suspicious": len(suspicious),
-        "average_fill": average,
-        "suspicious_names": suspicious,
-    }
+        raise ValueError("Нет изображений для проверки")
+    names = [r["name"] for r in results if r["fill"] > threshold]
+    return {"total": len(results), "suspicious": len(names),
+            "average_fill": sum(r["fill"] for r in results) / len(results),
+            "suspicious_names": names, "threshold": threshold}
+
+
+def format_summary(summary):
+    """Собирает текст итогов пакетной проверки.
+
+    Args:
+        summary (dict): Результат aggregate_batch_results.
+
+    Returns:
+        str: Многострочный текст для пользователя.
+    """
+    lines = [f"Проверено: {summary['total']}",
+             f"Подозрительных: {summary['suspicious']}",
+             "Среднее заполнение: "
+             + format_percent(summary["average_fill"])]
+    return "\n".join(lines + [f"  - {n}" for n in summary["suspicious_names"]])
+
+
+def hide_file(cover, secret, output, password):
+    """Шифрует файл и прячет его в изображение.
+
+    Args:
+        cover (str): Путь к изображению-контейнеру.
+        secret (str): Путь к файлу, который нужно спрятать.
+        output (str): Путь для сохранения результата.
+        password (str): Пароль для шифрования.
+
+    Returns:
+        str: Сообщение об успехе.
+
+    Raises:
+        FileNotFoundError: Если изображение или файл не найдены.
+        ValueError: Если пароль, формат или путь результата неверны.
+        CliError: Если модули шифрования или кодека не реализованы.
+    """
+    cover = validate_file(cover, IMAGE_EXTENSIONS)
+    secret = validate_file(secret)
+    output = validate_output(output)
+    password = validate_password(password)
+    encrypt = load_function("crypto", "encrypt_data")
+    hide = load_function("stego_codec", "hide")
+    hide(str(cover), encrypt(secret.read_bytes(), password), output)
+    return f"Готово: {output}"
+
+
+def extract_file(stego, output, password):
+    """Извлекает и расшифровывает файл из изображения.
+
+    Args:
+        stego (str): Путь к изображению со скрытыми данными.
+        output (str): Путь для сохранения извлечённого файла.
+        password (str): Пароль для расшифровки.
+
+    Returns:
+        str: Сообщение с размером извлечённых данных.
+
+    Raises:
+        FileNotFoundError: Если изображение не найдено.
+        ValueError: Если пароль, формат или путь результата неверны.
+        CliError: Если модули кодека или шифрования не реализованы.
+    """
+    stego = validate_file(stego, IMAGE_EXTENSIONS)
+    output = validate_output(output)
+    password = validate_password(password)
+    extract = load_function("stego_codec", "extract")
+    decrypt = load_function("crypto", "decrypt_data")
+    data = decrypt(extract(str(stego)), password)
+    Path(output).write_bytes(data)
+    return f"Извлечено {len(data)} байт: {output}"
+
+
+def analyze_image(path, report=None):
+    """Оценивает заполненность изображения скрытыми данными.
+
+    Args:
+        path (str): Путь к изображению.
+        report (str | None): Путь для HTML-отчёта; None если не нужен.
+
+    Returns:
+        str: Процент заполнения и, если нужно, путь к отчёту.
+
+    Raises:
+        FileNotFoundError: Если изображение не найдено.
+        ValueError: Если формат не поддерживается.
+        CliError: Если модуль анализа не реализован.
+    """
+    image = validate_file(path, IMAGE_EXTENSIONS)
+    fill = load_function("analyzer", "rs_analysis")(str(image))
+    text = f"{image.name}: заполнено {format_percent(fill)}"
+    if report:
+        load_function("analyzer", "export_html_report")(str(image), report)
+        text += f"\nОтчёт сохранён: {report}"
+    return text
+
+
+def batch_check(folder, threshold_text=""):
+    """Анализирует все изображения в папке.
+
+    Args:
+        folder (str): Путь к папке с изображениями.
+        threshold_text (str): Порог; пустая строка означает по умолчанию.
+
+    Returns:
+        tuple: (results, summary): список {"name", "fill"} и итоги.
+
+    Raises:
+        NotADirectoryError: Если папки нет.
+        ValueError: Если порог неверный или в папке нет изображений.
+        CliError: Если модуль анализа не реализован.
+    """
+    threshold = parse_threshold(threshold_text)
+    rs_analysis = load_function("analyzer", "rs_analysis")
+    results = [{"name": p.name, "fill": rs_analysis(str(p))}
+               for p in collect_images(folder)]
+    return results, aggregate_batch_results(results, threshold)
