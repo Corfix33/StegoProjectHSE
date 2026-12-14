@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 from scipy.stats import chisquare
 
 #Чтение метаданных
-def check_metadata(image_path):
+def read_md(image_path):
     meta = {}
     skip = {
         "exif",
@@ -17,8 +17,8 @@ def check_metadata(image_path):
         "jfif_density",
     } #Служебные поля в метаданных
     with Image.open(image_path) as img:
-        for tag_id, val in img.getexif().items():
-            name = ExifTags.TAGS.get(tag_id, str(tag_id)) #Переводит id в слова
+        for id, val in img.getexif().items():
+            name = ExifTags.TAGS.get(id, str(id)) #Переводит id в слова
             if isinstance(val, bytes):
                 val = val.decode("utf-8", errors="replace")
             meta[name] = str(val).strip("\x00 ")
@@ -32,7 +32,7 @@ def check_metadata(image_path):
     return meta
 
 #Скрытие метаданных
-def delete_metadata(image_path, output_path):
+def del_md(image_path, output_path):
     with Image.open(image_path) as img:
         if img.mode == "P":
             img = img.convert("RGB")
@@ -40,7 +40,7 @@ def delete_metadata(image_path, output_path):
         clean.save(output_path)
 
 #lsb карта картинки
-def lsb_card(image_path, output_path=None):
+def lsb(image_path, output_path=None):
     with Image.open(image_path) as img:
         arr = np.array(img.convert("RGB"), dtype=np.uint8) #перевод в 3 канала RGB, где каждый канал (0-255) яркость цвета и потом яркость переводится в биты
 
@@ -51,7 +51,7 @@ def lsb_card(image_path, output_path=None):
     return res
 
 #Темп карта
-def diff_card(orig_path, stego_path, output_path=None):
+def tempc(orig_path, stego_path, output_path=None):
     with Image.open(orig_path) as orig, Image.open(stego_path) as stego:
         arr1 = np.array(orig.convert("RGB"), dtype=np.int16)
         arr2 = np.array(stego.convert("RGB"), dtype=np.int16)
@@ -67,8 +67,8 @@ def diff_card(orig_path, stego_path, output_path=None):
         norm = diff
 
     temp = plt.get_cmap("inferno") #перевод цветов
-    colored = (temp(norm)[:, :, :3] * 255).astype(np.uint8) #норм цвет 3 канала
-    res = Image.fromarray(colored)
+    clr = (temp(norm)[:, :, :3] * 255).astype(np.uint8) #норм цвет 3 канала
+    res = Image.fromarray(clr)
     if output_path:
         res.save(output_path)
     return res
