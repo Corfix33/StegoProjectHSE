@@ -34,10 +34,12 @@ def derive_key(password: str, salt: bytes, key_file: bytes | None = None) -> byt
         raise ValueError("salt must contain exactly 16 bytes")
     password_bytes = password.encode("utf-8")
     # The marker distinguishes an absent key file from a supplied empty file.
-    material = b"\x00" + password_bytes
+    prefix = b"\x00"
     if key_file is not None:
-        material = b"\x01" + hashlib.sha256(key_file).digest() + password_bytes
-    return hashlib.pbkdf2_hmac("sha256", material, salt, _PBKDF2_ITERATIONS, dklen=32)
+        prefix = b"\x01" + hashlib.sha256(key_file).digest()
+    return hashlib.pbkdf2_hmac(
+        "sha256", prefix + password_bytes, salt, _PBKDF2_ITERATIONS, dklen=32
+    )
 
 
 def encrypt(data: bytes, password: str, key_file: bytes | None = None) -> bytes:
@@ -96,10 +98,9 @@ def hamming_encode(data: bytes) -> bytes:
 
     Each codeword occupies the low seven bits of an output byte.
     """
-    encoded = bytearray(len(data) * 2)
-    for index, value in enumerate(data):
-        encoded[2 * index] = _ENCODE_NIBBLE[value >> 4]
-        encoded[2 * index + 1] = _ENCODE_NIBBLE[value & 15]
+    encoded = bytearray()
+    for value in data:
+        encoded.extend((_ENCODE_NIBBLE[value >> 4], _ENCODE_NIBBLE[value & 0x0F]))
     return bytes(encoded)
 
 
@@ -107,11 +108,12 @@ def hamming_decode(encoded: bytes) -> bytes:
     """Correct one flipped bit per codeword. Use container checks for integrity."""
     if len(encoded) % 2:
         raise ContainerError("truncated Hamming codeword pair")
-    return bytes(
-        (_DECODE_CODEWORD[encoded[index] & 127] << 4)
-        | _DECODE_CODEWORD[encoded[index + 1] & 127]
-        for index in range(0, len(encoded), 2)
-    )
+    decoded = bytearray()
+    for index in range(0, len(encoded), 2):
+        high = _DECODE_CODEWORD[encoded[index] & 0x7F]
+        low = _DECODE_CODEWORD[encoded[index + 1] & 0x7F]
+        decoded.append((high << 4) | low)
+    return bytes(decoded)
 
 
 def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
@@ -125,8 +127,9 @@ def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
     payload_digest = hashlib.sha256(data).digest()
     volumes = []
     for index in range(count):
-        chunk = data[index * capacity:(index + 1) * capacity]
-        body = _VOLUME_HEADER.pack(_VOLUME_MAGIC, payload_digest, index, count) + chunk
+        start = index * capacity
+        header = _VOLUME_HEADER.pack(_VOLUME_MAGIC, payload_digest, index, count)
+        body = header + data[start:start + capacity]
         volumes.append(body + hashlib.sha256(body).digest())
     return volumes
 
@@ -144,17 +147,22 @@ def join_volumes(volumes: Iterable[bytes]) -> bytes:
         magic, payload_digest, index, count = _VOLUME_HEADER.unpack_from(body)
         if magic != _VOLUME_MAGIC or index >= count:
             raise ContainerError("invalid volume header")
+        volume_manifest = payload_digest, count
         if manifest is None:
-            manifest = payload_digest, count
-        if manifest != (payload_digest, count):
+            manifest = volume_manifest
+        elif manifest != volume_manifest:
             raise ContainerError("volumes belong to different sets")
         if index in chunks:
             raise ContainerError(f"duplicate volume index: {index}")
         chunks[index] = body[_VOLUME_HEADER.size:]
 
-    if manifest is None or len(chunks) != manifest[1]:
+    if manifest is None:
         raise ContainerError("incomplete volume set")
-    data = b"".join(chunks[index] for index in range(manifest[1]))
-    if not hmac.compare_digest(hashlib.sha256(data).digest(), manifest[0]):
+    expected_digest, expected_count = manifest
+    if len(chunks) != expected_count:
+        raise ContainerError("incomplete volume set")
+
+    data = b"".join(chunks[index] for index in range(expected_count))
+    if not hmac.compare_digest(hashlib.sha256(data).digest(), expected_digest):
         raise IntegrityError("reassembled payload SHA-256 mismatch")
     return data
