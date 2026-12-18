@@ -1,7 +1,9 @@
-"""Encrypt file bytes, split the result into volumes, then Hamming-encode each volume.
+"""Шифрует содержимое файла, разбивает результат на тома и кодирует
+каждый том кодом Хэмминга.
 
-Extraction reverses that order. All operations take and return bytes so the
-caller can choose how to store or embed them. The formats are versioned.
+При извлечении операции выполняются в обратном порядке. Функции
+работают с байтами, а вызывающий код решает, как их сохранить или
+встроить в изображение. У каждого формата есть номер версии.
 """
 
 import hashlib
@@ -22,18 +24,18 @@ tag_size = 16
 iterations = 600_000
 
 volume_mark = b"SV1V"
-# Magic, whole payload SHA-256, zero-based index and volume count.
+# Метка формата, SHA-256 всех данных, номер тома с нуля и число томов.
 volume_header = struct.Struct(">4s32sII")
 hash_size = hashlib.sha256().digest_size
 volume_extra_size = volume_header.size + hash_size
 
 
 def derive_key(password: str, salt: bytes, key_file: bytes | None = None) -> bytes:
-    """Derive a 32-byte key from a password and optional key-file contents."""
+    """Получает 32-байтовый ключ из пароля и, если указан, ключевого файла."""
     if len(salt) != 16:
         raise ValueError("salt must contain exactly 16 bytes")
     password_bytes = password.encode("utf-8")
-    # The marker distinguishes an absent key file from a supplied empty file.
+    # Префикс позволяет отличить отсутствие ключевого файла от пустого файла.
     prefix = b"\x00"
     if key_file is not None:
         prefix = b"\x01" + hashlib.sha256(key_file).digest()
@@ -43,7 +45,7 @@ def derive_key(password: str, salt: bytes, key_file: bytes | None = None) -> byt
 
 
 def encrypt(data: bytes, password: str, key_file: bytes | None = None) -> bytes:
-    """Compress and encrypt bytes with AES-256-GCM using a fresh salt and nonce."""
+    """Сжимает и шифрует данные с помощью AES-256-GCM с новой солью и новым nonce."""
     salt = os.urandom(16)
     nonce = os.urandom(12)
     header = file_header.pack(file_mark, salt, nonce)
@@ -52,7 +54,7 @@ def encrypt(data: bytes, password: str, key_file: bytes | None = None) -> bytes:
 
 
 def decrypt(container: bytes, password: str, key_file: bytes | None = None) -> bytes:
-    """Authenticate and decrypt a container, then return the decompressed bytes."""
+    """Проверяет подлинность контейнера, расшифровывает и распаковывает данные."""
     if len(container) < file_header.size + tag_size:
         raise ContainerError("truncated encrypted container")
     header = container[:file_header.size]
@@ -94,9 +96,9 @@ _DECODE_CODEWORD = tuple(map(_decode_codeword, range(128)))
 
 
 def hamming_encode(data: bytes) -> bytes:
-    """Encode each byte as two Hamming (7,4) codewords, high nibble first.
+    """Кодирует каждый байт двумя словами Хэмминга (7,4), начиная со старших четырёх битов.
 
-    Each codeword occupies the low seven bits of an output byte.
+    Каждое кодовое слово занимает младшие семь битов выходного байта.
     """
     encoded = bytearray()
     for value in data:
@@ -105,7 +107,7 @@ def hamming_encode(data: bytes) -> bytes:
 
 
 def hamming_decode(encoded: bytes) -> bytes:
-    """Correct one flipped bit per codeword. Use container checks for integrity."""
+    """Исправляет один изменившийся бит в каждом кодовом слове. Целостность проверяется при сборке томов."""
     if len(encoded) % 2:
         raise ContainerError("truncated Hamming codeword pair")
     decoded = bytearray()
@@ -117,7 +119,7 @@ def hamming_decode(encoded: bytes) -> bytes:
 
 
 def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
-    """Split data into volumes capped at max_volume_size before Hamming encoding."""
+    """Делит данные на тома размером до max_volume_size байт до кодирования Хэммингом."""
     capacity = max_volume_size - volume_extra_size
     if capacity <= 0:
         raise ValueError(f"max_volume_size must exceed {volume_extra_size} bytes")
@@ -135,7 +137,7 @@ def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
 
 
 def join_volumes(volumes: Iterable[bytes]) -> bytes:
-    """Validate all volumes and reconstruct their payload in index order."""
+    """Проверяет все тома и собирает данные в порядке их номеров."""
     chunks = {}
     manifest = None
     for volume in volumes:

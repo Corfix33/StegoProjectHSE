@@ -1,21 +1,21 @@
-"""Shared exception hierarchy for StegoVault."""
+"""Общая иерархия исключений StegoVault."""
 
 
 class StegoVaultError(Exception):
-    """Base class for application errors."""
+    """Базовый класс ошибок приложения."""
 
 
 class CryptoError(StegoVaultError):
-    """A cryptographic operation failed."""
+    """Ошибка при выполнении криптографической операции."""
 
 
 class AuthenticationError(CryptoError, ValueError):
-    """The encrypted data or credentials failed authentication."""
+    """Не удалось подтвердить подлинность зашифрованных данных с переданными параметрами."""
 
 
 class ContainerError(StegoVaultError, ValueError):
-    """A container or its encoded representation is malformed."""
+    """Некорректный формат контейнера или его закодированного представления."""
 
 
 class IntegrityError(ContainerError):
-    """Container contents failed an integrity check."""
+    """Содержимое контейнера не прошло проверку целостности."""
