@@ -2,6 +2,6 @@ customtkinter
 pillow
 numpy
 matplotlib
+scipy
 pytest
 cryptography
-main
