@@ -16,16 +16,16 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .exceptions import AuthenticationError, ContainerError, IntegrityError
 
-_ENCRYPTION_MAGIC = b"SV1E"
-_ENCRYPTION_HEADER = struct.Struct(">4s16s12s")
-_TAG_SIZE = 16
-_PBKDF2_ITERATIONS = 600_000
+file_mark = b"SV1E"
+file_header = struct.Struct(">4s16s12s")
+tag_size = 16
+iterations = 600_000
 
-_VOLUME_MAGIC = b"SV1V"
+volume_mark = b"SV1V"
 # Magic, whole payload SHA-256, zero-based index and volume count.
-_VOLUME_HEADER = struct.Struct(">4s32sII")
-_DIGEST_SIZE = hashlib.sha256().digest_size
-VOLUME_OVERHEAD = _VOLUME_HEADER.size + _DIGEST_SIZE
+volume_header = struct.Struct(">4s32sII")
+hash_size = hashlib.sha256().digest_size
+volume_extra_size = volume_header.size + hash_size
 
 
 def derive_key(password: str, salt: bytes, key_file: bytes | None = None) -> bytes:
@@ -38,7 +38,7 @@ def derive_key(password: str, salt: bytes, key_file: bytes | None = None) -> byt
     if key_file is not None:
         prefix = b"\x01" + hashlib.sha256(key_file).digest()
     return hashlib.pbkdf2_hmac(
-        "sha256", prefix + password_bytes, salt, _PBKDF2_ITERATIONS, dklen=32
+        "sha256", prefix + password_bytes, salt, iterations, dklen=32
     )
 
 
@@ -46,22 +46,22 @@ def encrypt(data: bytes, password: str, key_file: bytes | None = None) -> bytes:
     """Compress and encrypt bytes with AES-256-GCM using a fresh salt and nonce."""
     salt = os.urandom(16)
     nonce = os.urandom(12)
-    header = _ENCRYPTION_HEADER.pack(_ENCRYPTION_MAGIC, salt, nonce)
+    header = file_header.pack(file_mark, salt, nonce)
     cipher = AESGCM(derive_key(password, salt, key_file))
     return header + cipher.encrypt(nonce, zlib.compress(data), header)
 
 
 def decrypt(container: bytes, password: str, key_file: bytes | None = None) -> bytes:
     """Authenticate and decrypt a container, then return the decompressed bytes."""
-    if len(container) < _ENCRYPTION_HEADER.size + _TAG_SIZE:
+    if len(container) < file_header.size + tag_size:
         raise ContainerError("truncated encrypted container")
-    header = container[:_ENCRYPTION_HEADER.size]
-    magic, salt, nonce = _ENCRYPTION_HEADER.unpack(header)
-    if magic != _ENCRYPTION_MAGIC:
+    header = container[:file_header.size]
+    magic, salt, nonce = file_header.unpack(header)
+    if magic != file_mark:
         raise ContainerError("unknown encrypted container format")
     cipher = AESGCM(derive_key(password, salt, key_file))
     try:
-        compressed = cipher.decrypt(nonce, container[_ENCRYPTION_HEADER.size:], header)
+        compressed = cipher.decrypt(nonce, container[file_header.size:], header)
     except InvalidTag as exc:
         raise AuthenticationError("wrong credentials or damaged encrypted data") from exc
     try:
@@ -118,9 +118,9 @@ def hamming_decode(encoded: bytes) -> bytes:
 
 def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
     """Split data into volumes capped at max_volume_size before Hamming encoding."""
-    capacity = max_volume_size - VOLUME_OVERHEAD
+    capacity = max_volume_size - volume_extra_size
     if capacity <= 0:
-        raise ValueError(f"max_volume_size must exceed {VOLUME_OVERHEAD} bytes")
+        raise ValueError(f"max_volume_size must exceed {volume_extra_size} bytes")
     count = max(1, (len(data) + capacity - 1) // capacity)
     if count > 0xFFFFFFFF:
         raise ValueError("too many volumes")
@@ -128,7 +128,7 @@ def split_volumes(data: bytes, max_volume_size: int) -> list[bytes]:
     volumes = []
     for index in range(count):
         start = index * capacity
-        header = _VOLUME_HEADER.pack(_VOLUME_MAGIC, payload_digest, index, count)
+        header = volume_header.pack(volume_mark, payload_digest, index, count)
         body = header + data[start:start + capacity]
         volumes.append(body + hashlib.sha256(body).digest())
     return volumes
@@ -139,13 +139,13 @@ def join_volumes(volumes: Iterable[bytes]) -> bytes:
     chunks = {}
     manifest = None
     for volume in volumes:
-        if len(volume) < VOLUME_OVERHEAD:
+        if len(volume) < volume_extra_size:
             raise ContainerError("truncated volume")
-        body, digest = volume[:-_DIGEST_SIZE], volume[-_DIGEST_SIZE:]
+        body, digest = volume[:-hash_size], volume[-hash_size:]
         if not hmac.compare_digest(hashlib.sha256(body).digest(), digest):
             raise IntegrityError("volume SHA-256 mismatch")
-        magic, payload_digest, index, count = _VOLUME_HEADER.unpack_from(body)
-        if magic != _VOLUME_MAGIC or index >= count:
+        magic, payload_digest, index, count = volume_header.unpack_from(body)
+        if magic != volume_mark or index >= count:
             raise ContainerError("invalid volume header")
         volume_manifest = payload_digest, count
         if manifest is None:
@@ -154,7 +154,7 @@ def join_volumes(volumes: Iterable[bytes]) -> bytes:
             raise ContainerError("volumes belong to different sets")
         if index in chunks:
             raise ContainerError(f"duplicate volume index: {index}")
-        chunks[index] = body[_VOLUME_HEADER.size:]
+        chunks[index] = body[volume_header.size:]
 
     if manifest is None:
         raise ContainerError("incomplete volume set")

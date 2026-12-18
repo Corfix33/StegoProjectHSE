@@ -1,13 +1,13 @@
 import pytest
 
 from src.crypto import (
-    VOLUME_OVERHEAD,
     decrypt,
     encrypt,
     hamming_decode,
     hamming_encode,
     join_volumes,
     split_volumes,
+    volume_extra_size,
 )
 from src.exceptions import AuthenticationError, ContainerError, IntegrityError
 
@@ -39,7 +39,7 @@ def test_hamming_corrects_every_single_bit_position():
 
 
 def test_volume_validation():
-    limit = VOLUME_OVERHEAD + 8
+    limit = volume_extra_size + 8
     first, second = split_volumes(b"example payload", limit)
     assert len(first) == limit
     assert join_volumes([second, first]) == b"example payload"
@@ -53,13 +53,13 @@ def test_volume_validation():
     with pytest.raises(IntegrityError):
         join_volumes([first[:-1] + bytes([first[-1] ^ 1]), second])
     with pytest.raises(ValueError):
-        split_volumes(b"data", VOLUME_OVERHEAD)
+        split_volumes(b"data", volume_extra_size)
 
 
 def test_complete_pipeline_with_damaged_and_reordered_volumes():
     payload = bytes(range(256))
     encrypted = encrypt(payload, "password")
-    volumes = split_volumes(encrypted, VOLUME_OVERHEAD + 35)
+    volumes = split_volumes(encrypted, volume_extra_size + 35)
     assert len(volumes) > 1
     encoded = [hamming_encode(volume) for volume in volumes]
     damaged = [bytes([volume[0] ^ 4]) + volume[1:] for volume in encoded]
