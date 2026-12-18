@@ -1,8 +1,11 @@
+import io
 import numpy as np
 from PIL import ExifTags, Image
 import matplotlib.pyplot as plt
 from scipy.stats import chisquare
 import math
+import base64
+import html
 
 #Чтение метаданных
 def read_md(image_path):
@@ -169,13 +172,140 @@ def rs_analys(image_path):
         arr = np.array(img.convert("RGB"), dtype=np.uint8)
 
     rcanal = _ocenkakanala(arr[:, :, 0])
-    gcabal = _ocenkakanala(arr[:, :, 1])
+    gcanal = _ocenkakanala(arr[:, :, 1])
     bcanal = _ocenkakanala(arr[:, :, 2])
-    avg = (rcanal + gcabal + bcanal) / 3.0  #средний процент спрятанных данных по всем каналам
+    avg = (rcanal + gcanal + bcanal) / 3.0  #средний процент спрятанных данных по всем каналам
 
     return {
         "r": round(rcanal, 2),
-        "g": round(gcabal, 2),
+        "g": round(gcanal, 2),
         "b": round(bcanal, 2),
         "avg": round(avg, 2),
     }
+
+#анализ сразу через все функции и вывод вердикта
+def all_analyz(image_path, orig_path=None):
+    metad = read_md(image_path)
+    lsb_img = lsb(image_path)
+    chi_pct, chi_p = chi2(image_path)
+    rs = rs_analys(image_path)
+
+    diff_img = None
+    if orig_path is not None:
+        diff_img = tempc(orig_path, image_path)  #делаем, только если есть оригинал и стего
+
+    chi_max = max(chi_p) if chi_p else 0.0
+    rs_avg = rs["avg"]
+
+    #вывод по результатам анализа
+    if rs_avg >= 15.0 or chi_max >= 0.95:
+        verdict = "Большой шанс на стеганографию"
+    elif rs_avg >= 5.0 or chi_max >= 0.5:
+        verdict = "Средний риск стеганографии"
+    else:
+        verdict = "Картинка без скрытых данных"
+    #вывод
+    return {
+        "image_path": str(image_path),
+        "metadata": metad,
+        "chi2_percents": chi_pct,
+        "chi2_p_values": chi_p,
+        "chi2_max": round(chi_max, 4),
+        "rs": rs,
+        "lsb_img": lsb_img,
+        "diff_img": diff_img,
+        "verdict": verdict,
+    }
+
+
+#превращение картинки в строку base64
+def _img_in_html(pil_img):
+    buf = io.BytesIO() #создаем буфер для хранения картинки в памяти
+    pil_img.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii") #декод байтов
+
+
+#превращение графика хи**2 в график base64
+def _chi2_in_html(percents, p_values):
+    fig, ax = plt.subplots(figsize=(6, 3.5))
+    ax.plot(percents, p_values, marker="o")
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_xlabel("Проанализировано")
+    ax.set_ylabel("p-value")
+    ax.set_title("Тест хи-квадрат")
+    ax.grid(True)
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="PNG", bbox_inches="tight")
+    plt.close(fig)  #закрытие графика, чтобы не занимал память
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+# Экспорт отчёта в HTML-файл
+def export_html(result, output_path):
+    meta = result["metadata"]
+    if meta:
+        rows = []
+        for key, val in meta.items():
+            k = html.escape(str(key))
+            v = html.escape(str(val))
+            rows.append(f"<tr><td>{k}</td><td>{v}</td></tr>")
+        meta_html = (
+            "<table><tr><th>Поле</th><th>Значение</th></tr>"
+            + "".join(rows)
+            + "</table>"
+        )
+    else:
+        meta_html = "<p>Метаданные не найдены.</p>"
+
+    chi_b64 = _chi2_in_html(
+        result["chi2_percents"], result["chi2_p_values"]
+    )
+    lsb_b64 = _img_in_html(result["lsb_img"])
+
+    diff_block = ""
+    if result["diff_img"] is not None:
+        diff_b64 = _img_in_html(result["diff_img"])
+        diff_block = (
+            "<h2>Тепловая карта различий</h2>"
+            f'<img src="data:image/png;base64,{diff_b64}" alt="diff">'
+        )
+
+    rs = result["rs"]
+    path_text = html.escape(result["image_path"])
+    verdict = html.escape(result["verdict"])
+
+    page = f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Отчёт StegoVault</title>
+<style>
+body {{ font-family: Arial, sans-serif; margin: 24px; max-width: 900px; }}
+table {{ border-collapse: collapse; width: 100%; }}
+th, td {{ border: 1px solid #ccc; padding: 6px 10px; text-align: left; }}
+img {{ max-width: 100%; border: 1px solid #ddd; margin: 8px 0; }}
+</style>
+</head>
+<body>
+<h1>Отчёт анализа StegoVault</h1>
+<p><b>Файл:</b> {path_text}</p>
+<p><b>Вердикт:</b> {verdict}</p>
+<h2>Статистика</h2>
+<ul>
+<li>Макс. p-value (хи-квадрат): {result["chi2_max"]}</li>
+<li>RS-анализ (среднее): {rs["avg"]}% (R: {rs["r"]}%, G: {rs["g"]}%, B: {rs["b"]}%)</li>
+</ul>
+<h2>График хи-квадрат</h2>
+<img src="data:image/png;base64,{chi_b64}" alt="chi2">
+<h2>LSB-карта</h2>
+<img src="data:image/png;base64,{lsb_b64}" alt="lsb">
+{diff_block}
+<h2>Метаданные</h2>
+{meta_html}
+</body>
+</html>
+"""
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(page)
