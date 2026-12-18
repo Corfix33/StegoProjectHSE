@@ -23,7 +23,7 @@ def build_parser():
 
     Returns:
         argparse.ArgumentParser: Разборщик с командами hide, extract,
-            analyze и batch.
+            analyze, clean и batch.
     """
     parser = argparse.ArgumentParser(prog="main.py", description="StegoVault")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -41,6 +41,12 @@ def build_parser():
     analyze = sub.add_parser("analyze", help="проанализировать изображение")
     analyze.add_argument("image", help="изображение для анализа")
     analyze.add_argument("-r", "--report", help="путь для HTML-отчёта")
+    analyze.add_argument("--orig", help="оригинал для тепловой карты")
+
+    clean = sub.add_parser("clean", help="удалить метаданные изображения")
+    clean.add_argument("image", help="исходное изображение")
+    clean.add_argument("-o", "--output", required=True,
+                       help="путь для очищенного файла")
 
     batch = sub.add_parser("batch", help="проверить папку с изображениями")
     batch.add_argument("folder", help="папка с изображениями")
@@ -63,7 +69,9 @@ def run(args):
     if args.command == "extract":
         return h.extract_file(args.stego, args.output, get_password(args))
     if args.command == "analyze":
-        return h.analyze_image(args.image, args.report)
+        return h.analyze_image(args.image, args.report, args.orig)
+    if args.command == "clean":
+        return h.clean_metadata(args.image, args.output)
     return h.format_summary(h.batch_check(args.folder, args.threshold)[1])
 
 

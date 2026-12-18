@@ -240,28 +240,65 @@ def extract_file(stego, output, password):
     return f"Извлечено {len(data)} байт: {output}"
 
 
-def analyze_image(path, report=None):
+def analyze_image(path, report=None, orig=None):
     """Оценивает заполненность изображения скрытыми данными.
 
     Args:
         path (str): Путь к изображению.
         report (str | None): Путь для HTML-отчёта; None если не нужен.
+        orig (str | None): Путь к оригиналу для тепловой карты; None если
+            не нужен.
 
     Returns:
         str: Процент заполнения и, если нужно, путь к отчёту.
 
     Raises:
-        FileNotFoundError: Если изображение не найдено.
-        ValueError: Если формат не поддерживается.
+        FileNotFoundError: Если изображение или оригинал не найдены.
+        ValueError: Если формат не поддерживается, не указан путь отчёта
+            при заданном оригинале или размеры изображений не совпадают.
         CliError: Если модуль анализа не реализован.
     """
     image = validate_file(path, IMAGE_EXTENSIONS)
-    fill = load_function("analyzer", "rs_analysis")(str(image))
-    text = f"{image.name}: заполнено {format_percent(fill)}"
-    if report:
-        load_function("analyzer", "export_html_report")(str(image), report)
-        text += f"\nОтчёт сохранён: {report}"
-    return text
+    report_path = report.strip() if report else ""
+    orig_path = orig.strip() if orig else ""
+    if orig_path and not report_path:
+        raise ValueError("Для тепловой карты укажите путь для HTML-отчёта")
+    if report_path:
+        orig_str = (
+            str(validate_file(orig_path, IMAGE_EXTENSIONS))
+            if orig_path else None
+        )
+        all_analyz = load_function("analyzer", "all_analyz")
+        export_html = load_function("analyzer", "export_html")
+        result = all_analyz(str(image), orig_str)
+        export_html(result, report_path)
+        fill = result["rs"]["avg"] / 100.0
+        return (f"{image.name}: заполнено {format_percent(fill)}\n"
+                f"Отчёт сохранён: {report_path}")
+    rs_analys = load_function("analyzer", "rs_analys")
+    fill = rs_analys(str(image))["avg"] / 100.0
+    return f"{image.name}: заполнено {format_percent(fill)}"
+
+
+def clean_metadata(path, output):
+    """Удаляет метаданные изображения и сохраняет очищенную копию.
+
+    Args:
+        path (str): Путь к исходному изображению.
+        output (str): Путь для сохранения очищенного файла.
+
+    Returns:
+        str: Сообщение об успешной очистке.
+
+    Raises:
+        FileNotFoundError: Если исходный файл не найден.
+        ValueError: Если формат не поддерживается или путь пустой.
+        CliError: Если модуль анализа не реализован.
+    """
+    image = validate_file(path, IMAGE_EXTENSIONS)
+    out = validate_output(output)
+    load_function("analyzer", "del_md")(str(image), out)
+    return f"Метаданные удалены: {out}"
 
 
 def batch_check(folder, threshold_text=""):
@@ -280,7 +317,7 @@ def batch_check(folder, threshold_text=""):
         CliError: Если модуль анализа не реализован.
     """
     threshold = parse_threshold(threshold_text)
-    rs_analysis = load_function("analyzer", "rs_analysis")
-    results = [{"name": p.name, "fill": rs_analysis(str(p))}
+    rs_analys = load_function("analyzer", "rs_analys")
+    results = [{"name": p.name, "fill": rs_analys(str(p))["avg"] / 100.0}
                for p in collect_images(folder)]
     return results, aggregate_batch_results(results, threshold)
