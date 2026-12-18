@@ -4,7 +4,6 @@ import io
 import pytest
 from PIL import Image
 
-from src import analyzer
 import src.analyzer
 from src.analyzer import _chi2_in_html, _img_in_html, all_analyz, export_html
 
