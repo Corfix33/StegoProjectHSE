@@ -153,8 +153,9 @@ def test_extract_file_errors(tmp_path, monkeypatch):
 def test_analyze_image_ok(tmp_path, monkeypatch):
     make_files(tmp_path, "a.png")
     monkeypatch.setattr(h, "load_function", fake_loader({
-        "rs_analysis": lambda path: 0.25,
-        "export_html_report": lambda path, report: None}))
+        "rs_analys": lambda path: {"avg": 25.0},
+        "all_analyz": lambda path, orig=None: {"rs": {"avg": 25.0}},
+        "export_html": lambda result, report: None}))
     img = str(tmp_path / "a.png")
     assert h.analyze_image(img) == "a.png: заполнено 25.0%"
     assert "Отчёт сохранён: r.html" in h.analyze_image(img, "r.html")
@@ -168,7 +169,8 @@ def test_analyze_image_missing(tmp_path):
 def test_batch_check_ok(tmp_path, monkeypatch):
     make_files(tmp_path, "a.png", "b.png")
     monkeypatch.setattr(h, "load_function", fake_loader({
-        "rs_analysis": lambda path: 0.5 if path.endswith("b.png") else 0.05}))
+        "rs_analys": lambda path: {
+            "avg": 50.0 if path.endswith("b.png") else 5.0}}))
     results, summary = h.batch_check(str(tmp_path))
     assert len(results) == 2
     assert summary["suspicious_names"] == ["b.png"]
@@ -177,6 +179,6 @@ def test_batch_check_ok(tmp_path, monkeypatch):
 
 def test_batch_check_empty_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(h, "load_function", fake_loader({
-        "rs_analysis": lambda path: 0.5}))
+        "rs_analys": lambda path: {"avg": 50.0}}))
     with pytest.raises(ValueError):
         h.batch_check(str(tmp_path))

@@ -34,7 +34,8 @@ def test_parser_requires_command():
 
 def test_main_analyze_ok(tmp_path, monkeypatch, capsys):
     img = make_image(tmp_path)
-    monkeypatch.setattr(h, "load_function", lambda m, f: lambda p: 0.25)
+    monkeypatch.setattr(h, "load_function",
+                        lambda m, f: lambda p: {"avg": 25.0})
     assert main.main(["analyze", img]) == 0
     assert "25.0%" in capsys.readouterr().out
 
@@ -56,7 +57,8 @@ def test_main_not_implemented_returns_error(tmp_path, monkeypatch, capsys):
 def test_main_batch_ok(tmp_path, monkeypatch, capsys):
     make_image(tmp_path, "a.png")
     make_image(tmp_path, "b.png")
-    monkeypatch.setattr(h, "load_function", lambda m, f: lambda p: 0.5)
+    monkeypatch.setattr(h, "load_function",
+                        lambda m, f: lambda p: {"avg": 50.0})
     assert main.main(["batch", str(tmp_path)]) == 0
     assert "Подозрительных: 2" in capsys.readouterr().out
 
