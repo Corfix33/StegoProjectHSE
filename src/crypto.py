@@ -91,8 +91,8 @@ def _decode_codeword(codeword: int) -> int:
     )
 
 
-_ENCODE_NIBBLE = tuple(map(_encode_nibble, range(16)))
-_DECODE_CODEWORD = tuple(map(_decode_codeword, range(128)))
+encode_table = tuple(map(_encode_nibble, range(16)))
+decode_table = tuple(map(_decode_codeword, range(128)))
 
 
 def hamming_encode(data: bytes) -> bytes:
@@ -102,7 +102,7 @@ def hamming_encode(data: bytes) -> bytes:
     """
     encoded = bytearray()
     for value in data:
-        encoded.extend((_ENCODE_NIBBLE[value >> 4], _ENCODE_NIBBLE[value & 0x0F]))
+        encoded.extend((encode_table[value >> 4], encode_table[value & 0x0F]))
     return bytes(encoded)
 
 
@@ -112,8 +112,8 @@ def hamming_decode(encoded: bytes) -> bytes:
         raise ContainerError("truncated Hamming codeword pair")
     decoded = bytearray()
     for index in range(0, len(encoded), 2):
-        high = _DECODE_CODEWORD[encoded[index] & 0x7F]
-        low = _DECODE_CODEWORD[encoded[index + 1] & 0x7F]
+        high = decode_table[encoded[index] & 0x7F]
+        low = decode_table[encoded[index + 1] & 0x7F]
         decoded.append((high << 4) | low)
     return bytes(decoded)
 
